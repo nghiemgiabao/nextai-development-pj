@@ -1,0 +1,202 @@
+version: '3.8'
+
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports:
+      - "6333:6333"    # REST API
+      - "6334:6334"    # gRPC
+    volumes:
+      - ./data/qdrant:/qdrant/storage
+    networks:
+      - app-network
+
+  traefik:
+    image: traefik:v2.11
+    container_name: traefik
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --certificatesresolvers.le.acme.email=admin@yourdomain.com
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge=true
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./letsencrypt:/letsencrypt
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    container_name: app-db
+    env_file:
+      - ./backend/.env
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - ./data/postgresql/data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: app-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - ./data/redis:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+
+  api:
+    build:
+      context: .
+      dockerfile: ./backend/src/api/Dockerfile
+    container_name: admin-api
+    ports:
+      - "85:${PORT:-3005}"
+    env_file:
+      - ./backend/.env
+      - ./backend/src/api/.env
+    environment:
+      - PORT=${PORT:-3005}
+      - NODE_ENV=production
+      - INGESTION_GRPC_URL=data-ingestion:50054
+      - REDIS_HOST=redis
+      - DB_HOST=db
+      - UPLOAD_DIR=/app/backend/uploads
+    volumes:
+      - ./backend/uploads:/app/backend/uploads
+    restart: unless-stopped
+    command: ["node", "dist/api/src/main.js"]
+    networks:
+      - app-network
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  question-answering:
+    build:
+      context: .
+      dockerfile: ./backend/src/question-answering/Dockerfile
+    container_name: question-answering
+    ports:
+      - "81:${PORT:-3001}"
+    env_file:
+      - ./backend/.env
+      - ./backend/src/question-answering/.env
+    environment:
+      - PORT=${PORT:-3001}
+      - NODE_ENV=production
+      - ANALYZER_GRPC_URL=question-analysis:50053
+      - REDIS_HOST=redis
+      - DB_HOST=db
+    restart: unless-stopped
+    command: ["node", "dist/question-answering/src/main.js"]
+    networks:
+      - app-network
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      question-analysis:
+        condition: service_started
+
+  question-analysis:
+    build:
+      context: .
+      dockerfile: ./backend/src/question-analysis/Dockerfile
+    container_name: question-analysis
+    ports:
+      - "83:${PORT:-3003}"
+      - "50053:50053"
+    env_file:
+      - ./backend/.env
+      - ./backend/src/question-analysis/.env
+    environment:
+      - PORT=${PORT:-3003}
+      - GRPC_PORT=50053
+      - NODE_ENV=production
+      - DB_HOST=db
+    restart: unless-stopped
+    command: ["node", "dist/question-analysis/src/main.js"]
+    networks:
+      - app-network
+    depends_on:
+      db:
+        condition: service_healthy
+
+  data-ingestion:
+    build:
+      context: .
+      dockerfile: ./backend/src/data-ingestion/Dockerfile
+    container_name: data-ingestion
+    ports:
+      - "84:${PORT:-3004}"
+      - "50054:50054"
+    env_file:
+      - ./backend/.env
+      - ./backend/src/data-ingestion/.env
+    environment:
+      - PORT=${PORT:-3004}
+      - GRPC_PORT=50054
+      - NODE_ENV=production
+      - DB_HOST=db
+      - UPLOAD_DIR=/app/backend/uploads
+    volumes:
+      - ./backend/uploads:/app/backend/uploads
+    restart: unless-stopped
+    command: ["node", "dist/data-ingestion/src/main.js"]
+    networks:
+      - app-network
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: ./frontend/Dockerfile
+    container_name: app-frontend
+    depends_on:
+      - api
+    environment:
+      - API_URL=http://api:3005
+      - QA_URL=http://question-answering:3001
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.app.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.app.entrypoints=websecure
+      - traefik.http.routers.app.tls=true
+      - traefik.http.routers.app.tls.certresolver=le
+      - traefik.http.services.app.loadbalancer.server.port=3000
+    networks:
+      - app-network
+    restart: unless-stopped
+
+networks:
+  app-network:
+    driver: bridge

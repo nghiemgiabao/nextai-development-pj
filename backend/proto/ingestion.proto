@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package ingestion;
+
+service IngestionService {
+  rpc IngestFile (IngestFileRequest) returns (IngestFileResponse) {}
+}
+
+message IngestFileRequest {
+  int32 fileId = 1;
+  string filePath = 2;
+  string fileName = 3;
+  string mimeType = 4;
+  int32 fileSize = 5;
+  string fileType = 6;
+}
+
+message IngestFileResponse {
+  bool success = 1;
+  string message = 2;
+  int32 vectorsUpserted = 3;
+  string timestamp = 4;
+  string error = 5;
+}

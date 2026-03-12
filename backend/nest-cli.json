@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/nest-cli",
+  "collection": "@nestjs/schematics",
+  "sourceRoot": "src",
+  "compilerOptions": {
+    "deleteOutDir": false,
+    "webpack": false,
+    "tsConfigPath": "tsconfig.json",
+    "assets": [{ "include": "../proto/**/*", "outDir": "dist/proto" }],
+    "watchAssets": true
+  },
+  "projects": {
+    "api": {
+      "type": "application",
+      "root": "src/api",
+      "entryFile": "main",
+      "sourceRoot": "src/api/src",
+      "compilerOptions": { "tsConfigPath": "tsconfig.json", "outDir": "../../dist/api/src" }
+    },
+    "question-answering": {
+      "type": "application",
+      "root": "src/question-answering",
+      "entryFile": "main",
+      "sourceRoot": "src/question-answering/src",
+      "compilerOptions": { "tsConfigPath": "tsconfig.json", "outDir": "../../dist/question-answering/src" }
+    },
+    "question-analysis": {
+      "type": "application",
+      "root": "src/question-analysis",
+      "entryFile": "main",
+      "sourceRoot": "src/question-analysis/src",
+      "compilerOptions": { "tsConfigPath": "tsconfig.json", "outDir": "../../dist/question-analysis/src" }
+    },
+    "data-ingestion": {
+      "type": "application",
+      "root": "src/data-ingestion",
+      "entryFile": "main",
+      "sourceRoot": "src/data-ingestion/src",
+      "compilerOptions": { "tsConfigPath": "tsconfig.json", "outDir": "../../dist/data-ingestion/src" }
+    }
+  }
+}
